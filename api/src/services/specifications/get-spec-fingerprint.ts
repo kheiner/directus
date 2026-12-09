@@ -1,4 +1,4 @@
-import type { Permission, SchemaOverview } from '@directus/types';
+import type { CollectionAccess, SchemaOverview } from '@directus/types';
 import { version } from 'directus/version';
 import type { TagObject } from 'openapi3-ts/oas30';
 
@@ -10,12 +10,18 @@ import type { TagObject } from 'openapi3-ts/oas30';
  * affect the resulting spec should also be reflected here.
  *
  * @param schema The permission-filtered schema available to the current user.
- * @param permissions The current user's permissions, including actions for readable collections.
+ * @param userAccess The current user's collection access, including actions for readable collections. Undefined for admins.
+ * @param publicAccess The public role's collection access.
  * @param tags The generated OpenAPI tags, including system tags used to represent auth level.
  *
  * @returns A deterministic string suitable for hashing as the spec fingerprint.
  */
-export function getSpecFingerprint(schema: SchemaOverview, permissions: Permission[], tags: TagObject[] = []): string {
+export function getSpecFingerprint(
+	schema: SchemaOverview,
+	userAccess: CollectionAccess | undefined,
+	publicAccess: CollectionAccess,
+	tags: TagObject[] = [],
+): string {
 	// Sort collection and field names as schema order is not guaranteed
 	const collections = Object.keys(schema.collections)
 		.sort()
@@ -54,13 +60,18 @@ export function getSpecFingerprint(schema: SchemaOverview, permissions: Permissi
 
 	// Schema only reflects read access, but the spec also shows CUD, include the permission actions as inference
 	// Collections missing from the schema get no paths, so their permissions are skipped
-	const actions = [
-		...new Set(
-			permissions
-				.filter(({ collection }) => collection in schema.collections)
-				.map(({ collection, action }) => `${collection}:${action}`),
-		),
-	].sort();
+	const grantedActions = (collectionAccess: CollectionAccess | undefined) =>
+		Object.entries(collectionAccess ?? {})
+			.filter(([collection]) => collection in schema.collections)
+			.flatMap(([collection, actions]) =>
+				Object.entries(actions)
+					.filter(([, { access }]) => access !== 'none')
+					.map(([action]) => `${collection}:${action}`),
+			)
+			.sort();
+
+	const userActions = grantedActions(userAccess);
+	const publicActions = grantedActions(publicAccess);
 
 	// Tags without a collection (e.g. Utilities) are included based on accountability, and cannot be inferred elsewhere.
 	const systemTags = tags
@@ -68,5 +79,5 @@ export function getSpecFingerprint(schema: SchemaOverview, permissions: Permissi
 		.map((tag) => tag.name)
 		.sort();
 
-	return JSON.stringify([version, systemTags, collections, relations, actions]);
+	return JSON.stringify([version, systemTags, collections, relations, userActions, publicActions]);
 }

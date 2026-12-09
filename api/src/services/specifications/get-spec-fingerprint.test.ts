@@ -1,7 +1,18 @@
+import { PERMISSION_ACTIONS } from '@directus/constants';
 import { SchemaBuilder } from '@directus/schema-builder';
-import type { Permission } from '@directus/types';
+import type { CollectionAccess, CollectionPermissions } from '@directus/types';
 import { expect, test, vi } from 'vitest';
 import { getSpecFingerprint } from './get-spec-fingerprint.js';
+
+const none = { access: 'none' } as const;
+const full = { access: 'full' } as const;
+const partial = { access: 'partial' } as const;
+
+const noAccess = Object.fromEntries(PERMISSION_ACTIONS.map((action) => [action, none])) as CollectionPermissions;
+
+const access = (collection: string, granted: Partial<CollectionPermissions>): CollectionAccess => ({
+	[collection]: { ...noAccess, ...granted },
+});
 
 test('is the same regardless of field and relation order', () => {
 	const ordered = new SchemaBuilder()
@@ -20,45 +31,93 @@ test('is the same regardless of field and relation order', () => {
 		})
 		.build();
 
-	expect(getSpecFingerprint(reversed, [])).toEqual(getSpecFingerprint(ordered, []));
+	expect(getSpecFingerprint(reversed, undefined, {})).toEqual(getSpecFingerprint(ordered, undefined, {}));
 });
 
-test('is the same regardless of permission order, duplicates or fields', () => {
+test('is the same regardless of collection order', () => {
+	const schema = new SchemaBuilder()
+		.collection('articles', (c) => {
+			c.field('id').integer().primary();
+		})
+		.collection('authors', (c) => {
+			c.field('id').integer().primary();
+		})
+		.build();
+
+	const articlesFirst = { ...access('articles', { read: full }), ...access('authors', { read: full }) };
+	const authorsFirst = { ...access('authors', { read: full }), ...access('articles', { read: full }) };
+
+	expect(getSpecFingerprint(schema, authorsFirst, {})).toEqual(getSpecFingerprint(schema, articlesFirst, {}));
+});
+
+test('treats partial and full access the same', () => {
 	const schema = new SchemaBuilder()
 		.collection('articles', (c) => {
 			c.field('id').integer().primary();
 		})
 		.build();
 
-	const permissions = [
-		{ collection: 'articles', action: 'read', fields: ['*'] },
-		{ collection: 'articles', action: 'update', fields: ['*'] },
-	] as Permission[];
-
-	const reshuffled = [
-		{ collection: 'articles', action: 'update', fields: ['id'] },
-		{ collection: 'articles', action: 'read', fields: ['id'] },
-		{ collection: 'articles', action: 'read', fields: ['*'] },
-	] as Permission[];
-
-	expect(getSpecFingerprint(schema, reshuffled)).toEqual(getSpecFingerprint(schema, permissions));
+	expect(getSpecFingerprint(schema, access('articles', { read: partial }), {})).toEqual(
+		getSpecFingerprint(schema, access('articles', { read: full }), {}),
+	);
 });
 
-test('ignores permissions on collections outside the schema', () => {
+test('ignores none access and collections outside the schema', () => {
 	const schema = new SchemaBuilder()
 		.collection('articles', (c) => {
 			c.field('id').integer().primary();
 		})
 		.build();
 
-	const readable = [{ collection: 'articles', action: 'read', fields: ['*'] }] as Permission[];
+	const noneAndOutsideSchema = { ...access('articles', {}), ...access('secrets', { create: full }) };
 
-	const withUnreadable = [
-		{ collection: 'articles', action: 'read', fields: ['*'] },
-		{ collection: 'secrets', action: 'create', fields: ['*'] },
-	] as Permission[];
+	expect(getSpecFingerprint(schema, noneAndOutsideSchema, {})).toEqual(getSpecFingerprint(schema, {}, {}));
+});
 
-	expect(getSpecFingerprint(schema, withUnreadable)).toEqual(getSpecFingerprint(schema, readable));
+test('changes when the user gains an action', () => {
+	const schema = new SchemaBuilder()
+		.collection('articles', (c) => {
+			c.field('id').integer().primary();
+		})
+		.build();
+
+	expect(getSpecFingerprint(schema, access('articles', { read: full, create: full }), {})).not.toEqual(
+		getSpecFingerprint(schema, access('articles', { read: full }), {}),
+	);
+});
+
+test('treats admin (undefined access) the same as empty access', () => {
+	const schema = new SchemaBuilder()
+		.collection('articles', (c) => {
+			c.field('id').integer().primary();
+		})
+		.build();
+
+	expect(getSpecFingerprint(schema, undefined, {})).toEqual(getSpecFingerprint(schema, {}, {}));
+});
+
+test('changes when only the public role gains an action', () => {
+	const schema = new SchemaBuilder()
+		.collection('articles', (c) => {
+			c.field('id').integer().primary();
+		})
+		.build();
+
+	expect(getSpecFingerprint(schema, undefined, access('articles', { read: full }))).not.toEqual(
+		getSpecFingerprint(schema, undefined, {}),
+	);
+});
+
+test('distinguishes the same action held by the user from the public role', () => {
+	const schema = new SchemaBuilder()
+		.collection('articles', (c) => {
+			c.field('id').integer().primary();
+		})
+		.build();
+
+	const read = access('articles', { read: full });
+
+	expect(getSpecFingerprint(schema, read, {})).not.toEqual(getSpecFingerprint(schema, {}, read));
 });
 
 test('changes when the Directus version changes', async () => {
@@ -68,7 +127,7 @@ test('changes when the Directus version changes', async () => {
 		})
 		.build();
 
-	const current = getSpecFingerprint(schema, []);
+	const current = getSpecFingerprint(schema, undefined, {});
 
 	vi.resetModules();
 	vi.doMock('directus/version', () => ({ version: '0.0.0-next' }));
@@ -77,5 +136,5 @@ test('changes when the Directus version changes', async () => {
 
 	vi.doUnmock('directus/version');
 
-	expect(getForNextVersion(schema, [])).not.toEqual(current);
+	expect(getForNextVersion(schema, undefined, {})).not.toEqual(current);
 });

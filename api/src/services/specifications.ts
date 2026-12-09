@@ -100,7 +100,7 @@ class OASSpecsService implements SpecificationSubService {
 		const url = isDefaultPublicUrl && host ? host : PUBLIC_URL;
 
 		const hashedVersion = createHash('sha256')
-			.update(getSpecFingerprint(schemaForSpec, permissions, tags))
+			.update(getSpecFingerprint(schemaForSpec, userCollectionAccess, publicCollectionAccess, tags))
 			.digest('hex');
 
 		const spec: OpenAPIObject = {
@@ -405,13 +405,15 @@ class OASSpecsService implements SpecificationSubService {
 
 		if (!components) components = {};
 
+		const { SESSION_COOKIE_NAME, REFRESH_TOKEN_COOKIE_NAME } = useEnv();
+
 		const cookieAuthScheme = components.securitySchemes?.['CookieAuth'];
-		if (cookieAuthScheme && 'name' in cookieAuthScheme) cookieAuthScheme.name = env['SESSION_COOKIE_NAME'] as string;
+		if (cookieAuthScheme && 'name' in cookieAuthScheme) cookieAuthScheme.name = SESSION_COOKIE_NAME;
 
 		const refreshTokenCookieAuthScheme = components.securitySchemes?.['RefreshTokenCookieAuth'];
 
 		if (refreshTokenCookieAuthScheme && 'name' in refreshTokenCookieAuthScheme) {
-			refreshTokenCookieAuthScheme.name = env['REFRESH_TOKEN_COOKIE_NAME'] as string;
+			refreshTokenCookieAuthScheme.name = REFRESH_TOKEN_COOKIE_NAME;
 		}
 
 		components.schemas = {};
